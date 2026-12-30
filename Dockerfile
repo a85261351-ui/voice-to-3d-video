@@ -12,6 +12,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 RUN mkdir -p /app/jobs
 ENV JOBS_DIR=/app/jobs
-ENV WHISPER_MODEL=small
+ENV WHISPER_MODEL=tiny
 EXPOSE 8000
 CMD ["sh", "-c", "uvicorn server:app --host 0.0.0.0 --port ${PORT:-8000}"]

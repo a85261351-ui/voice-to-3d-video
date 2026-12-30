@@ -6,7 +6,9 @@ os.makedirs(out,exist_ok=True)
 def clear():
     bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete(use_global=False)
 def mat(name,color,metal=0,rough=.55):
-    m=bpy.data.materials.new(name); m.diffuse_color=(*color,1); m.metallic=metal; m.roughness=rough; return m
+    m=bpy.data.materials.new(name); m.diffuse_color=(*color,1); m.metallic=metal; m.roughness=rough; m.use_nodes=True
+    b=m.node_tree.nodes.get('Principled BSDF'); b.inputs['Base Color'].default_value=(*color,1); b.inputs['Roughness'].default_value=rough; b.inputs['Metallic'].default_value=metal
+    return m
 skin=mat("warm skin",(0.95,.55,.32)); red=mat("red shirt",(.85,.06,.08)); blue=mat("blue trousers",(.04,.15,.55)); black=mat("hair",(.025,.018,.035)); white=mat("eyes",(.98,.98,.9)); dark=mat("pupils",(.01,.01,.02)); gold=mat("gold",(.95,.55,.05),.2); green=mat("green",(.08,.42,.16)); wall=mat("warm walls",(.9,.25,.08)); night=mat("night",(.025,.04,.16)); floor=mat("floor",(.16,.18,.28))
 def cube(name,loc,scale,ma,bev=.12):
     bpy.ops.mesh.primitive_cube_add(size=1,location=loc); o=bpy.context.object;o.name=name;o.dimensions=scale; bpy.ops.object.transform_apply(location=False,rotation=False,scale=True);o.data.materials.append(ma)
@@ -50,14 +52,20 @@ def light_camera():
     direction=Vector((0,0,1.5))-cam.location;cam.rotation_euler=direction.to_track_quat('-Z','Y').to_euler()
 def animate(action,dur):
     # animate head and arms in a simple repeating gesture; walk is a gentle bob
+    head=("head","hair","eye","pupil","nose","mouth")
     for o in bpy.context.scene.objects:
-        if o.name in ["head","arm"]:
+        part=o.name.split(".")[0]
+        if part in head or part=="arm":
             base=o.location.copy()
             for f in [1,12,24,36,48]:
-                o.location=base.copy()
-                if action=="surprise" and o.name=="head": o.location.z+=.12 if f in [12,36] else 0
-                if action=="point" and o.name=="arm": o.rotation_euler[1]=math.radians(-35 if f in [12,36] else 0)
-                if action=="run" and o.name=="arm": o.rotation_euler[1]=math.radians(25 if f in [12,36] else -25)
+                o.location=base.copy(); up=f in [12,36]
+                if part in head and up: o.location.z+=.12 if action=="surprise" else .04
+                if part=="arm":
+                    deg=0
+                    if action=="point": deg=-35 if up else 0
+                    if action=="run": deg=25 if up else -25
+                    if action=="talk": deg=8 if up else 0
+                    o.rotation_euler[1]=math.radians(deg)
                 o.keyframe_insert(data_path="location",frame=f);o.keyframe_insert(data_path="rotation_euler",frame=f)
 def render_clip(i,item):
     clear(); setup(item["environment"])
@@ -67,18 +75,17 @@ def render_clip(i,item):
         old=red; character(-1.7)
     light_camera();animate(item["action"],item["duration"])
     scene=bpy.context.scene
-    engines={item.identifier for item in scene.render.bl_rna.properties['engine'].enum_items}
-    scene.render.engine='BLENDER_EEVEE_NEXT' if 'BLENDER_EEVEE_NEXT' in engines else 'BLENDER_EEVEE'
-    if hasattr(scene,'eevee'): scene.eevee.taa_render_samples=16
-    scene.render.resolution_x=720;scene.render.resolution_y=1280;scene.render.resolution_percentage=100
-    scene.render.fps=20;scene.frame_start=1;scene.frame_end=max(24,int(item["duration"]*20))
+    scene.render.engine='CYCLES'; scene.cycles.device='CPU'
+    scene.cycles.samples=8; scene.cycles.use_denoising=False
+    scene.render.resolution_x=540;scene.render.resolution_y=960;scene.render.resolution_percentage=100
+    scene.render.fps=20;scene.frame_start=1;scene.frame_end=min(48,item["frames"])
     scene.render.image_settings.file_format='PNG';scene.render.filepath=os.path.join(out,f"frame_{i:03d}_")
     scene.camera.data.lens=48
     bpy.ops.render.render(animation=True)
     # encode this scene's frames
     pattern=os.path.join(out,f"frame_{i:03d}_%04d.png")
     clip=os.path.join(out,f"clip_{i:03d}.mp4")
-    subprocess.run(["ffmpeg","-y","-framerate","20","-i",pattern,"-c:v","libx264","-pix_fmt","yuv420p","-preset","ultrafast",clip],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    subprocess.run(["ffmpeg","-y","-stream_loop","-1","-framerate","20","-i",pattern,"-frames:v",str(item["frames"]),"-vf","scale=1080:1920","-c:v","libx264","-pix_fmt","yuv420p","-preset","ultrafast",clip],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     for p in __import__('glob').glob(os.path.join(out,f"frame_{i:03d}_*.png")): os.remove(p)
 for i,item in enumerate(plan):
     render_clip(i,item)
