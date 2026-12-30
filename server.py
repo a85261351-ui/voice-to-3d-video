@@ -10,12 +10,12 @@ STATE={}
 MODEL=os.getenv("WHISPER_MODEL","small")
 
 HTML=r"""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Voice to 3D Video</title><style>
+<title>Voice to Cartoon Video</title><style>
 body{font-family:system-ui;background:#101827;color:#fff;max-width:720px;margin:8vh auto;padding:24px}
 main{background:#1c2a40;padding:28px;border-radius:22px}h1{font-size:30px}
 input,button{font:inherit;margin-top:18px}button{background:#ffb52e;border:0;border-radius:12px;padding:12px 22px;font-weight:700}
 small{color:#b8c6d9}#status{margin-top:20px;white-space:pre-wrap}a{color:#ffd16b}
-</style></head><body><main><h1>🎬 Voice → 3D Cartoon Video</h1>
+</style></head><body><main><h1>🎬 Voice → Cartoon Video</h1>
 <p>अपना voice-over audio upload करें। बाकी काम अपने-आप होगा।</p>
 <form id="f"><input type="file" name="audio" accept="audio/*" required><br><button>वीडियो बनाएं</button></form>
 <div id="status"></div><script>
@@ -31,6 +31,7 @@ def home(): return HTML
 async def create_job(background_tasks:BackgroundTasks,audio:UploadFile=File(...)):
     ext=Path(audio.filename or "voice.wav").suffix.lower()
     if ext not in {".mp3",".wav",".m4a",".aac",".ogg",".flac"}: return JSONResponse({"detail":"Audio format supported: mp3, wav, m4a, aac, ogg, flac"},status_code=400)
+    if any(x["status"] in ("queued","working") for x in STATE.values()): return JSONResponse({"detail":"Ek video abhi ban raha hai, thodi der baad try karein."},status_code=429)
     jid=uuid.uuid4().hex[:12]; d=JOBS/jid; d.mkdir()
     src=d/("voice"+ext)
     with src.open("wb") as f:
@@ -89,9 +90,9 @@ def build(jid,src,d):
         if not segments: raise RuntimeError("Voice-over में speech नहीं मिली।")
         plan=make_plan(segments,data["duration"])
         (d/"scene_plan.json").write_text(json.dumps(plan,ensure_ascii=False,indent=2))
-        set_state(jid,"working","3D cartoon scenes render हो रहे हैं…")
+        set_state(jid,"working","Cartoon scenes render हो रहे हैं…")
         planpath=d/"scene_plan.json"
-        run(["blender","-b","-t","1","--python-exit-code","1","--python",str(ROOT/"render_scene.py"),"--",str(planpath),str(d)],"Blender")
+        run([sys.executable,str(ROOT/"render_scene.py"),str(planpath),str(d)],"Renderer")
         set_state(jid,"working","Voice-over और subtitles जोड़े जा रहे हैं…")
         # Rendered scene clips are concatenated, then narration is mixed in.
         clips=sorted(d.glob("clip_*.mp4"))
@@ -104,7 +105,7 @@ def build(jid,src,d):
         srt=d/"captions.srt"
         srt.write_text(to_srt(segments),encoding="utf-8")
         out=d/"final_video.mp4"
-        run(["ffmpeg","-y","-i",str(silent),"-i",str(src),"-vf",f"subtitles={srt.name}:force_style='FontName=Noto Sans Devanagari,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00101010,BorderStyle=1,Outline=3,Shadow=1,Alignment=2,MarginV=100'","-map","0:v:0","-map","1:a:0","-c:v","libx264","-preset","ultrafast","-threads","1","-crf","22","-c:a","aac","-b:a","192k","-pix_fmt","yuv420p",str(out)],"Final video",cwd=d)
+        run(["ffmpeg","-y","-i",str(silent),"-i",str(src),"-vf",f"subtitles={srt.name}:force_style='FontName=Noto Sans Devanagari,FontSize=14,PrimaryColour=&H00FFFFFF,OutlineColour=&H00101010,BorderStyle=1,Outline=3,Shadow=1,Alignment=2,MarginV=40'","-map","0:v:0","-map","1:a:0","-c:v","libx264","-preset","ultrafast","-threads","1","-crf","22","-c:a","aac","-b:a","192k","-pix_fmt","yuv420p",str(out)],"Final video",cwd=d)
         set_state(jid,"done","वीडियो तैयार है।")
     except Exception as e:
         set_state(jid,"error","Error: "+str(e))
@@ -119,7 +120,7 @@ def make_plan(segments,total):
         cur.append(s); end=s["end"]
     if cur: beats.append({"start":st,"end":end,"text":" ".join(x["text"] for x in cur)})
     # scenes are back to back from 0 to the end of the audio, pauses included
-    cuts=[0]+[round(b["start"]*20) for b in beats[1:]]+[int(total*20)+1]
+    cuts=[0]+[round(b["start"]*10) for b in beats[1:]]+[int(total*10)+1]
     out=[]
     for i,b in enumerate(beats):
         t=b["text"].lower()
@@ -127,7 +128,7 @@ def make_plan(segments,total):
         action="point" if any(k in t for k in ["देख","दिख","इशारा","बताया","point"]) else "talk"
         if any(k in t for k in ["भाग","दौड़","भागा","भागी","चला गया","भागने"]): action="run"
         if any(k in t for k in ["डर","भूत","चुड़ैल","खौफ","डरावना","हैरान","चौंक"]): action="surprise"
-        out.append({"index":i,"frames":max(1,cuts[i+1]-cuts[i]),"duration":(cuts[i+1]-cuts[i])/20,"text":b["text"],"environment":env,"action":action})
+        out.append({"index":i,"frames":max(1,cuts[i+1]-cuts[i]),"duration":(cuts[i+1]-cuts[i])/10,"text":b["text"],"environment":env,"action":action})
     return out
 
 def to_srt(segs):
